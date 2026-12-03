@@ -1,0 +1,160 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+\usepackage[a4paper,margin=1.28cm,top=1.32cm,bottom=1.32cm,columnsep=0.52cm]{geometry}
+\usepackage{newtxtext,newtxmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{caption}
+
+\captionsetup{font=footnotesize,labelfont=bf,skip=2pt}
+\titleformat{\section}{\bfseries\normalsize}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\bfseries\small}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{5pt}{2pt}
+\titlespacing*{\subsection}{0pt}{3.5pt}{1.5pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.0pt}
+\pagestyle{empty}
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\scriptsize \textsc{The University of Lahore $\bullet$ Department of Intelligent Systems $\bullet$ AI-101 Introduction to Artificial Intelligence}}\par\vspace{1.5pt}
+{\Large\bfseries Task C1: English-to-Urdu Neural Machine Translation}\par\vspace{2pt}
+{\small Eisha Fatima \quad|\quad Roll No.\ 70177780 \quad|\quad Section A}\par\vspace{1pt}
+{\footnotesize Repository: \url{https://github.com/Eishafatima623/AI101-ML-Assignment-70177780} \quad|\quad Instructor: Dr.\ Muhammad Awais, AI Architect}
+\end{center}
+\vspace{3pt}
+\hrule
+\vspace{5pt}
+}]
+
+\section{Introduction}
+English-to-Urdu neural machine translation (NMT) requires reordering Subject--Verb--Object (SVO) clauses into Subject--Object--Verb (SOV) syntax while handling right-to-left Perso-Arabic script and rich morphology. I cleaned the noisy OPUS-100 \texttt{en-ur} corpus, trained a bidirectional GRU with Luong attention using an 8k SentencePiece BPE vocabulary on $50{,}000$ cleaned pairs, compared greedy vs.\ beam ($k=4$) decoding, and benchmarked against pretrained MarianMT. MarianMT reached $24.90$ sacreBLEU ($42.41$ chrF) on the $2{,}000$ test pairs, outperforming our from-scratch GRU ($2.12$ sacreBLEU greedy; $3.86$ beam $k=4$ on short $1$--$5$ word inputs).
+
+\section{Problem Statement}
+Given an English sequence $\mathbf{x}=(x_1,\dots,x_S)$, learn a sequence-to-sequence conditional model $P(\mathbf{y}\mid\mathbf{x})=\prod_{t=1}^{T}P(y_t\mid y_{<t},\mathbf{x})$ generating Urdu text $\mathbf{y}$. Success is measured via corpus sacreBLEU and chrF on all $2{,}000$ official test pairs, constrained by noisy web/subtitle alignments and limited CPU training compute.
+
+\section{Dataset Used}
+I used OPUS-100 (\texttt{Helsinki-NLP/opus-100}, config \texttt{en-ur}) [1], comprising $753{,}913$ training, $2{,}000$ validation, and $2{,}000$ test pairs. Sequential training-split cleaning removed: $0$ empty pairs, $29{,}505$ exact duplicates ($724{,}408$ left), $0$ val/test overlaps, $1{,}510$ non-Urdu targets ($722{,}898$ left), $288{,}649$ pairs $>30$ tokens ($434{,}249$ left), and $3{,}034$ length-ratio $>3.0$ outliers ($431{,}215$ left), from which $50{,}000$ pairs were sampled (seed $42$).
+
+\section{Dataset Statistics}
+Table~\ref{tab:stats} and Fig.~\ref{fig:eda} detail corpus statistics. Word-level vocabularies on the $50\text{k}$ subset ($32{,}004$ EN / $19{,}805$ UR) incur $6.01\%$ EN and $4.75\%$ UR test OOV rates; training an $8{,}000$-token SentencePiece BPE model strictly on the training split cuts test \texttt{<unk>} to $0.326\%$ while shrinking the decoder softmax.
+
+\begin{table}[h]
+\centering
+\caption{OPUS-100 \texttt{en-ur} corpus and tokenisation statistics.}
+\label{tab:stats}
+\scriptsize
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Property} & \textbf{Value} \\
+\midrule
+Train (raw / clean / sampled) & $753{,}913$ / $431{,}215$ / $50{,}000$ \\
+Validation / Test pairs & $2{,}000$ / $2{,}000$ \\
+Train length (mean / med.\ words) & EN: $13.83/13.0$ \quad UR: $15.98/15.0$ \\
+Test length (mean / med.\ words) & EN: $17.95/12.0$ \quad UR: $21.61/15.0$ \\
+Word vocab / test OOV & EN: $32{,}004$ ($6.01\%$) \quad UR: $19{,}805$ ($4.75\%$) \\
+SentencePiece BPE vocab / test UNK & $8{,}000$ shared / $0.326\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.98\linewidth]{c1_eda.png}
+\caption{Cleaned training sentence lengths (left) and OPUS-100 filtering funnel (right).}
+\label{fig:eda}
+\end{figure}
+
+\section{Methodology}
+\subsection{Learning Setting}
+Supervised seq2seq NMT comparing: (1) \textbf{Model 1} (trained by me): 1-layer bidirectional GRU encoder ($\text{emb}=96$, $h=160$) + 1-layer GRU decoder ($h=160$) with Luong general attention [3], $2{,}607{,}040$ parameters, dropout $0.2$, teacher forcing, and length-bucketed batching; (2) \textbf{Model 2}: pretrained \texttt{Helsinki-NLP/opus-mt-en-ur} MarianMT Transformer [2].
+
+\subsection{Data Split Approach}
+Official OPUS-100 splits ($50\text{k}$ clean train, $2{,}000$ val, $2{,}000$ test); all val/test pairs were excluded from the training pool prior to sampling and SentencePiece fitting. Model 1 trained on an Intel Core i5-7200U CPU (4 threads, $8\text{ GB}$ RAM) for $48.70\text{ min}$ ($8$ epochs; train loss $6.01\to 3.47$, best val loss $4.7627$).
+
+\subsection{Parameter Settings}
+Table~\ref{tab:params} summarizes training hyperparameters and decoding configurations.
+
+\begin{table}[h]
+\centering
+\caption{Model architectures and hyperparameter settings.}
+\label{tab:params}
+\scriptsize
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Model} & \textbf{Architecture / Search} & \textbf{Selected} \\
+\midrule
+Model 1 (GRU+Attn) & BiGRU enc + GRU dec, Luong attn & $E=96, H=160, \text{drop}=0.2$ \\
+Optimizer / Sched. & AdamW, ReduceLROnPlateau & $\text{lr}=3\times10^{-3}$, bs $=128$, $8$ ep. \\
+Model 1 Decoding & Greedy vs.\ Beam ($k=4$, $\alpha=0.6$) & Both evaluated on $2{,}000$ test \\
+Model 2 (MarianMT) & Pretrained Transformer (\texttt{opus-mt-en-ur}) & Greedy, max $56$ tokens \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.90\textwidth]{c1_examples.png}
+\caption{Ten OPUS-100 test-set translation examples comparing Model 1 (GRU+Luong Beam $k=4$) and Model 2 (MarianMT).}
+\label{fig:ex}
+\end{figure*}
+
+\section{Results and Analysis}
+\subsection{Results}
+Table~\ref{tab:results} reports $2{,}000$-pair test metrics. Fig.~\ref{fig:loss} shows training/validation convergence and sacreBLEU across source-length buckets, Fig.~\ref{fig:attn} displays attention heat-maps for Test \#1 and \#9, and Fig.~\ref{fig:ex} lists ten test translations.
+
+\begin{table}[h]
+\centering
+\caption{Test-set results on all $2{,}000$ OPUS-100 pairs. Best in bold.}
+\label{tab:results}
+\scriptsize
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Model / Decoding} & \textbf{sacreBLEU} & \textbf{chrF} & \textbf{Avg Words} \\
+\midrule
+Model 1: GRU + Luong Attn (Greedy) & $2.12$ & $15.49$ & $21.68$ \\
+Model 1: GRU + Luong Attn (Beam $k=4$) & $1.79$ & $13.78$ & $10.60$ \\
+Model 2: Pretrained MarianMT & $\mathbf{24.90}$ & $\mathbf{42.41}$ & $19.03$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\linewidth]{c1_loss_bleu.png}
+\caption{Model 1 loss curves (left) and test sacreBLEU by source length bucket (right).}
+\label{fig:loss}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\linewidth]{c1_attention.png}
+\caption{Luong attention heat-maps for Test \#1 (all-caps OOV failure) and Test \#9.}
+\label{fig:attn}
+\end{figure}
+
+\subsection{Analysis}
+\textbf{Model gap \& contamination:} Pretrained MarianMT beats our GRU by $+22.78$ sacreBLEU ($24.90$ vs.\ $2.12$) and $+26.92$ chrF because it is a deep 6-layer Transformer trained on full OPUS bitext. Furthermore, \texttt{opus-mt-en-ur} was trained on OPUS collections closely overlapping OPUS-100, so domain/corpus overlap likely inflates its score.\\
+\textbf{Dominant errors:} In Fig.~\ref{fig:ex}, Model 1 captures frequent religious/conversational formulas (Test \#14, \#17) but fails on rare proper nouns and all-caps casing (Test \#1 outputs \texttt{<unk>} because SentencePiece is case-sensitive) and defaults to short safe phrases (\textit{``theek hai''}) or hallucinated clauses on out-of-domain news/subtitles.\\
+\textbf{Length \& beam search:} On short $1$--$5$ word sentences ($n=446$), beam search ($k=4$) clearly beats greedy ($3.86$ vs.\ $0.18$ BLEU; $2.27$ vs.\ $1.26$ on $6$--$10$ words). However, on $21+$ word inputs ($n=628$), beam search generates shorter translations ($10.60$ vs.\ $21.68$ avg words), incurring a brevity penalty that lowers overall corpus BLEU ($1.79$ vs.\ $2.12$).
+
+\section{Conclusion}
+A 2.6M-parameter BiGRU with Luong attention and 8k SentencePiece BPE trained in $48.7\text{ min}$ on CPU learns short English--Urdu patterns and improves $1$--$10$ word accuracy under beam search, while pretrained MarianMT dominates overall ($24.90$ BLEU). Next, lowercasing/truecasing before SentencePiece and training a Transformer on $250\text{k}+$ pairs on GPU would resolve casing OOVs and long-range SOV reordering.
+
+\section*{AI Use Disclosure}
+I used an AI coding assistant (Antigravity / Gemini) to implement the length-bucketed PyTorch Luong-attention GRU model, SentencePiece pipeline, and Urdu plotting scripts. All cells were executed locally by me, and every BLEU/chrF score, loss curve, attention map, and translation example was verified directly against notebook outputs. All experiments, results, and analysis in this report were produced and checked by me, and I take full responsibility for this work.
+
+\begin{thebibliography}{9}
+\bibitem{zhang2020} B.\ Zhang et al., ``Improving massively multilingual neural machine translation,'' \textit{ACL}, 2020.
+\bibitem{tiedemann2020} J.\ Tiedemann and S.\ Thottingal, ``OPUS-MT — Building open translation services,'' \textit{EAMT}, 2020.
+\bibitem{luong2015} M.-T.\ Luong et al., ``Effective approaches to attention-based NMT,'' \textit{EMNLP}, 2015.
+\end{thebibliography}
+
+\end{document}
