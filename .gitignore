@@ -11,6 +11,9 @@ data/*.png
 data/Flicker8k_Dataset/
 data/Flickr8k_text/
 */data/*.csv
+*/data/*.json
+*/data/*.txt
+*/data/*.npy
 */data/*.zip
 */data/*.xlsx
 */data/*.arff
