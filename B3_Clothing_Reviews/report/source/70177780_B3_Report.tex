@@ -1,0 +1,148 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+\usepackage[a4paper,margin=1.35cm,top=1.4cm,bottom=1.4cm,columnsep=0.55cm]{geometry}
+\usepackage{newtxtext,newtxmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{caption}
+
+\captionsetup{font=footnotesize,labelfont=bf,skip=3pt}
+\titleformat{\section}{\bfseries\normalsize}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\bfseries\small}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{6pt}{3pt}
+\titlespacing*{\subsection}{0pt}{4pt}{2pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.2pt}
+\pagestyle{empty}
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\scriptsize \textsc{The University of Lahore $\bullet$ Department of Intelligent Systems $\bullet$ AI-101 Introduction to Artificial Intelligence}}\par\vspace{2pt}
+{\Large\bfseries Task B3: Predicting Star Ratings of E-Commerce Clothing Reviews}\par\vspace{3pt}
+{\small Eisha Fatima \quad|\quad Roll No.\ 70177780 \quad|\quad Section A}\par\vspace{1pt}
+{\footnotesize Repository: \url{https://github.com/Eishafatima623/AI101-ML-Assignment-70177780} \quad|\quad Instructor: Dr.\ Muhammad Awais, AI Architect}
+\end{center}
+\vspace{4pt}
+\hrule
+\vspace{6pt}
+}]
+
+\section{Introduction}
+Automatically scoring e-commerce product reviews helps retailers track customer sentiment and detect sizing or fabric defects across departments. I modeled 5-star rating prediction on Women's E-Commerce Clothing Reviews—strictly excluding \texttt{Recommended IND} to prevent target leakage—comparing class weighting, structured/text ablations, and a 3-class sentiment re-framing. Balanced Logistic Regression reached $0.4896$ macro-F1 on 5 stars ($\text{MAE}=0.4525$), while 3-class re-framing lifted macro-F1 to $0.6499$ ($81.66\%$ accuracy).
+
+\section{Problem Statement}
+Given a review $\mathbf{x}=(\mathbf{x}_{\text{struct}},\mathbf{x}_{\text{text}})$ with product categories, reviewer age, feedback count, and review text, learn a multi-class ordinal classifier $f:\mathbf{x}\mapsto y\in\{1,2,3,4,5\}$ (and a 3-class mapping $y_3\in\{\text{Neg 1--2},\text{Neu 3},\text{Pos 4--5}\}$). Because 5-star reviews exceed $55\%$ of records, success is measured via \textbf{macro-F1} alongside accuracy, weighted-F1, per-class recall, and ordinal MAE ($\frac{1}{n}\sum|\hat{y}-y|$).
+
+\section{Dataset Used \& Leakage Rule}
+I used the Women's E-Commerce Clothing Reviews dataset (\texttt{nicapotato/womens-ecommerce-clothing-reviews}, CC0) [1], containing $23{,}486$ rows and $10$ columns. Dropping $845$ records with empty \texttt{Review Text} left $22{,}641$ clean reviews; missing \texttt{Title} values were filled with empty strings and merged into \texttt{Title + Review Text}. \textbf{Leakage rule:} \texttt{Recommended IND} was strictly excluded because the customer submits it at the exact same moment as the star rating, so it would not be available at prediction time.
+
+\section{Dataset Statistics}
+Table~\ref{tab:stats} and Fig.~\ref{fig:eda} summarize the cleaned dataset. Ratings skew heavily toward $5$ stars ($12{,}540$, $55.39\%$) and $4$ stars ($4{,}908$, $21.68\%$), while $1$-star reviews account for only $821$ ($3.63\%$). Reviewer age averages $43.3$ years, and mean ratings vary mildly across departments (\texttt{Bottoms} highest, \texttt{Trend} lowest).
+
+\begin{table}[h]
+\centering
+\caption{Clothing Reviews dataset statistics after cleaning.}
+\label{tab:stats}
+\scriptsize
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Property} & \textbf{Value} \\
+\midrule
+Samples (raw / after cleaning) & $23{,}486$ / $22{,}641$ ($845$ empty texts dropped) \\
+Features (num / cat / text) & $3$ / $3$ (\texttt{Div, Dept, Class}) / $1$ merged text \\
+TF-IDF vocabulary & $15{,}000$ uni-/bi-grams (\texttt{min\_df=2}, train only) \\
+Target distribution (1--5 stars) & $821$ / $1{,}549$ / $2{,}823$ / $4{,}908$ / $12{,}540$ \\
+Train / val / test split & $15{,}848$ / $3{,}396$ / $3{,}397$ ($70/15/15$, stratified) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{b3_eda.png}
+\caption{Star rating skew, review length by rating, reviewer age distribution, and mean rating by department.}
+\label{fig:eda}
+\end{figure}
+
+\section{Methodology}
+\subsection{Learning Setting}
+Supervised 5-class classification comparing multinomial Logistic Regression, \texttt{LinearSVC}, and \texttt{LGBMClassifier} [2], each evaluated both unweighted (\texttt{class\_weight=None}) and balanced (\texttt{class\_weight='balanced'}). Features combined standardized \texttt{Age}, $\log(1+\text{Positive Feedback Count})$, and \texttt{review\_length}; one-hot \texttt{Division}, \texttt{Department}, and \texttt{Class}; and 15k sublinear TF-IDF uni-/bi-grams inside a leak-free \texttt{ColumnTransformer}.
+
+\subsection{Data Split Approach}
+Stratified $70/15/15$ train/validation/test split (\texttt{random\_state=42}) yielding $15{,}848$ train, $3{,}396$ val, and $3{,}397$ test samples. All transformers were fitted strictly on training data, hyperparameters were tuned on validation macro-F1, and the test set was evaluated once.
+
+\subsection{Parameter Settings}
+Regularization $C$ was searched over $\{0.5, 1.0, 2.0\}$ for Logistic Regression (selected $C=2.0$ unweighted, $C=1.0$ balanced) and $\{0.2, 0.5, 1.0\}$ for \texttt{LinearSVC} (selected $C=1.0$ unweighted, $C=0.2$ balanced). LightGBM used $250$ trees with $\text{lr}=0.08$.
+
+\section{Results and Analysis}
+\subsection{Results}
+Table~\ref{tab:results} compares all six 5-class configurations, Table~\ref{tab:abl} summarizes per-class recalls, the 3-way modality ablation, and the 3-class re-framing, and Fig.~\ref{fig:res} contrasts the $5\times 5$ and $3\times 3$ confusion matrices.
+
+\begin{table}[h]
+\centering
+\caption{5-class test results ($n=3{,}397$). Best in bold.}
+\label{tab:results}
+\scriptsize
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{Acc.} & \textbf{Macro-F1} & \textbf{Weighted-F1} & \textbf{Ord.\ MAE} \\
+\midrule
+LogReg (\texttt{cw=None}, $C=2.0$) & $\mathbf{0.6573}$ & $0.4433$ & $0.6342$ & $\mathbf{0.4268}$ \\
+LogReg (\texttt{cw=bal}, $C=1.0$) & $0.6332$ & $\mathbf{0.4896}$ & $0.6434$ & $0.4525$ \\
+LinearSVC (\texttt{cw=None}, $C=1.0$) & $0.6470$ & $0.4415$ & $0.6275$ & $0.4501$ \\
+LinearSVC (\texttt{cw=bal}, $C=0.2$) & $0.6518$ & $0.4726$ & $\mathbf{0.6446}$ & $0.4374$ \\
+LightGBM (\texttt{cw=None}) & $0.6470$ & $0.4318$ & $0.6216$ & $0.4466$ \\
+LightGBM (\texttt{cw=bal}) & $0.6394$ & $0.4710$ & $0.6381$ & $0.4330$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Modality ablation, per-class recall (LogReg \texttt{cw=bal}), and 3-class re-framing.}
+\label{tab:abl}
+\scriptsize
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lccc|lc@{}}
+\toprule
+\textbf{Setting (LogReg \texttt{bal})} & \textbf{Acc.} & \textbf{M-F1} & \textbf{MAE} & \textbf{5-Class Recall} & \textbf{Value} \\
+\midrule
+Structured-only ($35$d) & $0.2800$ & $0.2023$ & $1.4754$ & Rating 1 / 2 & $0.4959$ / $0.3405$ \\
+Text-only ($15{,}000$d) & $0.6353$ & $\mathbf{0.4928}$ & $0.4477$ & Rating 3 & $0.4340$ \\
+Combined ($15{,}035$d) & $0.6332$ & $0.4896$ & $0.4525$ & Rating 4 / 5 & $0.4858$ / $0.7810$ \\
+\midrule
+3-Class Re-frame (Comb.) & $\mathbf{0.8166}$ & $\mathbf{0.6499}$ & --- & Neg/Neu/Pos F1 & $0.560$ / $0.464$ / $0.926$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{b3_results.png}
+\caption{$5\times 5$ confusion matrix (left) vs.\ 3-class sentiment confusion matrix (right).}
+\label{fig:res}
+\end{figure}
+
+\subsection{Analysis}
+\textbf{Adjacent rating confusion:} Fig.~\ref{fig:res} (left) shows that $4$-vs-$5$ confusion dominates ($340$ true-5 predicted as 4, and $212$ true-4 predicted as 5, totaling $552$ errors), followed by $3$-vs-$4$ ($210$ errors). This primarily reflects genuine label ambiguity: two buyers using nearly identical positive phrasing (\textit{``Cute \& comfy... love this''}) frequently assign $4$ vs.\ $5$ stars arbitrarily.\\
+\textbf{Role of structured features:} Structured metadata alone yields near-random macro-F1 ($0.2023$, $\text{MAE}=1.475$), and adding it to text does not improve over text-only ($\text{M-F1}: 0.4928\to 0.4896$), confirming that star ratings live almost entirely in review sentiment.\\
+\textbf{3-class business utility \& error examples:} Merging $\{1,2\}$, $\{3\}$, and $\{4,5\}$ raises accuracy to $81.66\%$ and macro-F1 to $0.6499$ ($0.9258$ Positive F1), providing far cleaner product triage. Three concrete 5-class errors illustrate this: (1) \textit{``Cute \& comfy Love this chemise...''} (True $5\to$ Pred $4$, minor adjective calibration ambiguity); (2) \textit{``I'm over 50 and over 150 lbs and love this dress...''} (True $4\to$ Pred $5$, strong praise); and (3) \textit{``Too sheer If you are over 25, this top probably...''} (True $2\to$ Pred $4$, conditional criticism diluted by polite framing).
+
+\section{Conclusion}
+Balanced Logistic Regression on TF-IDF review text outperformed unweighted models in macro-F1 ($0.4896$ vs.\ $0.4433$) by recovering minority 1--3 star complaints, while structured features added negligible value over text. Re-framing into Negative/Neutral/Positive eliminates subjective 4-vs-5 noise ($81.66\%$ accuracy). Next, ordinal regression or fine-tuning DistilBERT could capture conditional criticisms better.
+
+\section*{AI Use Disclosure}
+I used an AI coding assistant (Antigravity / Gemini) to implement the leak-free \texttt{ColumnTransformer} pipeline, class-weighting comparison, 3-class re-framing, and report prose. All notebook cells were executed locally by me, and every metric, confusion matrix count, and misclassified review was verified directly against notebook outputs. All experiments, results, and analysis in this report were produced and checked by me, and I take full responsibility for this work.
+
+\begin{thebibliography}{9}
+\bibitem{brooks2018} N.\ Brooks, ``Women's E-Commerce Clothing Reviews,'' Kaggle, 2018.
+\bibitem{sklearn} F.\ Pedregosa et al., ``Scikit-learn: Machine learning in Python,'' \textit{JMLR}, vol.\ 12, pp.\ 2825--2830, 2011.
+\end{thebibliography}
+
+\end{document}
