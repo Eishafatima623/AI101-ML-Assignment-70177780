@@ -1,0 +1,144 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+\usepackage[a4paper,margin=1.24cm,top=1.26cm,bottom=1.26cm,columnsep=0.50cm]{geometry}
+\usepackage{newtxtext,newtxmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{caption}
+
+\captionsetup{font=footnotesize,labelfont=bf,skip=2pt}
+\titleformat{\section}{\bfseries\normalsize}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\bfseries\small}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{4pt}{1.5pt}
+\titlespacing*{\subsection}{0pt}{2.8pt}{1.2pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{1.5pt}
+\pagestyle{empty}
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\scriptsize \textsc{The University of Lahore $\bullet$ Department of Intelligent Systems $\bullet$ AI-101 Introduction to Artificial Intelligence}}\par\vspace{1.5pt}
+{\Large\bfseries Task C2: Abstractive Summarisation of BBC News Articles (XSum)}\par\vspace{2pt}
+{\small Eisha Fatima \quad|\quad Roll No.\ 70177780 \quad|\quad Section A}\par\vspace{1pt}
+{\footnotesize Repository: \url{https://github.com/Eishafatima623/AI101-ML-Assignment-70177780} \quad|\quad Instructor: Dr.\ Muhammad Awais, AI Architect}
+\end{center}
+\vspace{3pt}
+\hrule
+\vspace{4.5pt}
+}]
+
+\section{Introduction}
+Extreme summarisation condenses an entire news report into one high-level headline sentence rather than extracting leading prose. On BBC XSum articles, I evaluated an extractive \textbf{Lead-1} baseline, a from-scratch \textbf{BiGRU + Luong Attention} sequence-to-sequence model, and a fine-tuned pretrained \textbf{T5-small} model across $1{,}000$ test articles. Fine-tuned T5-small with $n$-gram repetition blocking achieved $24.93$ ROUGE-1, $5.36$ ROUGE-2, and $18.69$ ROUGE-L, substantially outperforming Lead-1 ($16.73 / 1.59 / 12.21$) and from-scratch BiGRU ($4.28 / 0.61 / 3.81$), while revealing frequent factual hallucinations on a $20$-article manual audit.
+
+\section{Problem Statement}
+Given an article sequence $\mathbf{x}=(x_1,\dots,x_S)$, generate a single-sentence summary $\mathbf{y}=(y_1,\dots,y_T)$ maximizing $\prod_{t=1}^T P(y_t\mid y_{<t},\mathbf{x})$. Quality is measured by corpus-averaged \textbf{ROUGE-1}, \textbf{ROUGE-2}, and \textbf{ROUGE-L} F1 ($\%$), average generated word count, and manual factual consistency over $20$ sampled predictions.
+
+\section{Dataset Used}
+I used the \textbf{XSum} dataset (\texttt{EdinburghNLP/xsum}) [1] ($226{,}711$ BBC news articles paired with one-sentence journalist summaries). Following the assignment specification with \texttt{SEED=42}, deterministic subsets of $20{,}000$ training, $1{,}000$ validation, and $1{,}000$ test articles were sampled strictly from the official train, validation, and test splits with zero split overlap.
+
+\section{Dataset Statistics}
+Table~\ref{tab:stats} and Fig.~\ref{fig:eda} quantify article lengths, extreme compression, and lexical novelty across the $20{,}000$ training examples. Articles average $383.1$ words (median $303.0$, $95$th percentile $948.0$), whereas gold summaries average $21.8$ words (median $22.0$, $95$th percentile $30.0$), yielding an $18.60\times$ mean compression ratio ($14.17\times$ median). Crucially, $83.10\%$ of reference summary bigrams never appear in the source article.
+
+\begin{table}[h]
+\centering
+\caption{XSum $20{,}000$-article training statistics (\texttt{SEED=42}).}
+\label{tab:stats}
+\scriptsize
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Property} & \textbf{Value} \\
+\midrule
+Sampled splits (Train / Val / Test) & $20{,}000$ / $1{,}000$ / $1{,}000$ \\
+Article length (mean / med.\ / 95th pct) & $383.1$ / $303.0$ / $948.0$ words \\
+Summary length (mean / med.\ / 95th pct) & $21.8$ / $22.0$ / $30.0$ words \\
+Compression ratio (mean / median) & $18.60\times$ / $14.17\times$ \\
+Novel bigrams in summary (mean) & $83.10\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.98\linewidth]{c2_eda.png}
+\caption{Article length vs.\ $400$-token cap (left) and novel summary bigram rate (right).}
+\label{fig:eda}
+\end{figure}
+
+\section{Methodology}
+All experiments ran locally on an Intel Core i5-7200U dual-core CPU ($2$ PyTorch threads, $7.83\text{ GB}$ RAM) with fixed seed $42$:
+\begin{itemize}
+\setlength\itemsep{1pt}
+\item \textbf{Lead-1 Baseline:} Extracts the first sentence of each test article via punctuation splitting.
+\item \textbf{Model 1 (BiGRU + Luong Attention):} An $8{,}000$-token SentencePiece BPE vocabulary fitted strictly on the $20{,}000$ training pairs ($400$ source / $40$ target tokens max), feeding a $1$-layer BiGRU encoder ($\text{emb}=64, \text{hidden}=96$) and $1$-layer GRU decoder ($\text{hidden}=96$) with Luong general attention and $\text{dropout}=0.2$. Trained on all $20{,}000$ examples using length-bucketed batches ($\text{bs}=128$, AdamW $\text{lr}=4\times 10^{-3}$) for $3$ epochs ($17.36\text{ min}$, val loss $6.6404\to 6.2643\to 6.0272$); decoded greedily on all $1{,}000$ test articles ($\le 36$ tokens).
+\item \textbf{Model 2 (Fine-tuned T5-small [2]):} Pretrained \texttt{t5-small} ($60.5\text{M}$ params) fine-tuned with prefix \texttt{"summarize: "} for $2$ epochs on a deterministic $1{,}000$-article CPU subset ($\text{bs}=8$, AdamW $\text{lr}=10^{-4}$, $\text{max\_in}=224$, $\text{max\_tgt}=40$) in $30.03\text{ min}$ (val loss $2.8953\to 2.8484$), then decoded on all $1{,}000$ test articles ($9.07\text{ min}$) with beam search ($k=2$) and \texttt{no\_repeat\_ngram\_size=3}.
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{Five qualitative test examples (\texttt{\#0, \#5, \#12, \#25, \#42}) comparing Lead-1, BiGRU+Attn, and T5-small.}
+\label{tab:ex}
+\scriptsize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}p{0.8cm}p{4.3cm}p{4.2cm}p{3.0cm}p{5.0cm}@{}}
+\toprule
+\textbf{ID} & \textbf{Reference Summary} & \textbf{Lead-1 Baseline} & \textbf{Model 1 (BiGRU)} & \textbf{Model 2 (T5-small, Beam $k=2$)} \\
+\midrule
+\texttt{\#0} & A punter in Aberdeen has placed a bet of \pounds 50,000 on Andy Murray to win Wimbledon. & The wager on Murray -- the competition's 5/2 second favourite... would net a \pounds 175,000 return... & A man has been been... (loops to $36$ tok.) & The British no.\ 1 will be able to win a singles title against Kazakhstan's Mikhail Kukushkin on Tuesday. \\
+\texttt{\#5} & Two-thirds of older and disabled people in England... are turned away, figures show. & Nearly $1.85$ million requests for support were made last year, but just over $650{,}000$ people received help. & A man has been been... (loops to $36$ tok.) & Nearly $220{,}000$ people received short-term help, and $300{,}000$ were advised to seek help from charities, the NHS or housing services. \\
+\texttt{\#12} & Aaron Ramsey and his Wales team-mates say they are not worried about who they might face... & Media playback is not supported on this device Wales have qualified as Group B winners... & A man has been been... (loops to $36$ tok.) & Wales have qualified as Group B winners after a $3$-$0$ win over Russia. \\
+\texttt{\#25} & Australian former tennis player Nick Lindahl has been banned for seven years... & The Tennis Integrity Unit said Lindahl plotted to throw a match at a minor Australian tournament... & A man has been been... (loops to $36$ tok.) & The Australian Tennis Integrity Unit has been charged with contriving or attempting to contrive the outcome of a match-fixing event. \\
+\texttt{\#42} & The Duchess of Cambridge has shown off her tennis skills during a practice session with Judy Murray. & Catherine -- also known as the Countess of Strathearn... joined dozens of school pupils... & A man has been been... (loops to $36$ tok.) & The duchess of Scotland has visited a school in Edinburgh to teach her how to coach and pass on the basics of tennis to children. \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\section{Results and Analysis}
+\subsection{Quantitative Results}
+Table~\ref{tab:rouge} and Fig.~\ref{fig:res} report full $1{,}000$-article test ROUGE scores. Fine-tuned \textbf{T5-small} outperforms Lead-1 by $+8.20$ ROUGE-1, $+3.77$ ROUGE-2, and $+6.48$ ROUGE-L, producing concise summaries ($17.91$ avg.\ words vs.\ $21.8$ gold). From-scratch BiGRU collapses to $4.28$ ROUGE-1 due to severe repetition.
+
+\begin{table}[h]
+\centering
+\caption{Test ROUGE F1 ($\%$) and generated length across $1{,}000$ XSum articles.}
+\label{tab:rouge}
+\scriptsize
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{ROUGE-1} & \textbf{ROUGE-2} & \textbf{ROUGE-L} & \textbf{Avg Words} \\
+\midrule
+Lead-1 Baseline & $16.73$ & $1.59$ & $12.21$ & $21.24$ \\
+Model 1 (BiGRU + Luong Attn) & $4.28$ & $0.61$ & $3.81$ & $35.98$ \\
+Model 2 (T5-small, Beam $k=2$) & $\mathbf{24.93}$ & $\mathbf{5.36}$ & $\mathbf{18.69}$ & $17.91$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.98\linewidth]{c2_results.png}
+\caption{BiGRU vs.\ T5-small loss curves (left) and test ROUGE-1/2/L F1 comparison (right).}
+\label{fig:res}
+\end{figure}
+
+\subsection{Qualitative Comparison \& Required Analysis}
+\textbf{Why Lead-1 performs poorly on XSum:} Unlike inverted-pyramid datasets (e.g.\ CNN/DailyMail), BBC XSum gold headlines fuse global context across the body ($83.10\%$ novel bigrams, $18.60\times$ compression). Opening lines are frequently anecdote hooks (\texttt{\#0} mentions the wager odds rather than the Aberdeen bettor; \texttt{\#5} omits the core ``two-thirds turned away'' synthesis) or web boilerplate (\textit{``Media playback is not supported...''} in \texttt{\#12}), limiting Lead-1 to $1.59$ ROUGE-2.\\
+\textbf{Hallucination audit of $20$ Model 2 summaries:} Inspecting test summaries \#00--\#19 against full articles shows $5/20$ summaries (\texttt{\#01, \#04, \#08, \#12, \#18}) are factually faithful, whereas $\mathbf{14/20}$ ($70\%$, or $15/20$ counting \texttt{\#17}'s premature departure tense) hallucinate unsupported claims. Dominant failures are: (1) \textit{entity/role swaps:} \texttt{\#02} claims Ferrari's Fernando Alonso won the British GP (he was backed by $0.3\%$ as a McLaren driver); \texttt{\#06} outputs \textit{``Kazakh Alvarez''} at $155\text{lb}$ instead of Mexican Alvarez offering $160\text{lb}$; \texttt{\#10} names Wales coach John Kear as head coach instead of Chris Chester; \texttt{\#19} switches Fabio Aru's team from Astana to Team Sky and calls Astana a race location; (2) \textit{name fabrication:} \texttt{\#07} guesses \textit{``Mark Spencer''} because the article only prints \textit{``Mr Spencer''} (Phil Spencer in gold); (3) \textit{polarity/count errors:} \texttt{\#09} reverses GCSE grades \textit{``nudged up from 68.8\% to 69\%''} into \textit{``dropped''}, and \texttt{\#03} reverses \textit{``decided not to renew''}.\\
+\textbf{Truncation cost \& Model 1 repetition:} While median article length ($303.0$ words) stays under $400$ BPE tokens, the $95$th-percentile tail ($948.0$ words) and T5's CPU-constrained $224$-token limit drop key late-article facts and title entities (notice T5's \texttt{ROUGE} focuses heavily on early sentences). Model 1 outputs degenerate loops (\textit{``A man has been been been...''}, saturating at $35.98$ words) because $3$ epochs from random initialization ($468$ updates, val loss $6.0272$) leave sparse token distributions uncalibrated, trapping unpenalized greedy decoding on the high-frequency bigram prior \texttt{"has been"}.
+
+\section{Conclusion}
+Fine-tuned \textbf{T5-small} with \texttt{no\_repeat\_ngram\_size=3} beam decoding ($24.93$ ROUGE-1) clearly outperformed Lead-1 ($16.73$) and from-scratch BiGRU+Attention ($4.28$) on XSum, demonstrating transfer learning's necessity when $83.10\%$ of summary bigrams are novel. Future work should train \texttt{facebook/bart-base} across all $20{,}000$ articles with $512$-token windows on GPU and apply entity-level entailment filtering to curb the observed $70\%$ hallucination rate.
+
+\section*{AI Use Disclosure}
+I used an AI coding assistant (Antigravity / Gemini) to implement XSum sampling, novel-bigram analysis, BiGRU training, T5 fine-tuning, and report formatting. All notebook cells ran locally from top to bottom on CPU, and every ROUGE metric, loss curve, qualitative example, and manual $20$-summary hallucination check was verified directly against the executed notebook outputs.
+
+\begin{thebibliography}{9}
+\bibitem{narayan2018} S.\ Narayan, S.\ B.\ Cohen, and M.\ Lapata, ``Don't give me the details, just the summary! Topic-aware convolutional neural networks for extreme summarization,'' in \textit{Proc.\ EMNLP}, 2018.
+\bibitem{raffel2020} C.\ Raffel et al., ``Exploring the limits of transfer learning with a unified text-to-text transformer,'' \textit{JMLR}, vol.\ 21, pp.\ 1--67, 2020.
+\end{thebibliography}
+
+\end{document}
